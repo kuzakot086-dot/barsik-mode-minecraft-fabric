@@ -1,22 +1,21 @@
 package dev.barsik.client;
 
+import dev.barsik.client.WheelMenu.Entry;
 import dev.barsik.entity.BarsikEntity;
 import dev.barsik.net.BarsikActionC2S;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Колесо с 6 секторами. Выбор мышкой или цифрами 1-6.
- * Сектор 1 (Просьбы) слева сверху, дальше по часовой стрелке.
+ * Колесо с N секторами (N = число пунктов меню). Выбор мышкой или цифрами 1..N.
+ * Границы секторов начинаются сверху: первый сектор слева от вертикали, дальше по часовой.
  */
 public class BarsikWheelScreen extends Screen {
-    private static final String[] NAMES = {"Просьбы", "Охота", "За мной", "Гуляй", "Шахта", "Навыки"};
     private static final int OUTER = 115;
     private static final int INNER = 46;
 
@@ -27,20 +26,20 @@ public class BarsikWheelScreen extends Screen {
     private static final int COLOR_CENTER = 0xFF35322E;
     private static final int COLOR_CENTER_HOVER = 0xFF4A453F;
 
-    private final ItemStack[] icons = {
-            new ItemStack(Items.WRITABLE_BOOK),
-            new ItemStack(Items.DIAMOND_SWORD),
-            new ItemStack(Items.COMPASS),
-            new ItemStack(Items.GRASS_BLOCK),
-            new ItemStack(Items.IRON_PICKAXE),
-            new ItemStack(Items.EXPERIENCE_BOTTLE)
-    };
-
     private final BarsikEntity barsik;
+    private final WheelMenu menu;
+    @Nullable
+    private final WheelMenu parent;
+    private final int n;
+    private final double w; // угол одного сектора в градусах
 
-    public BarsikWheelScreen(BarsikEntity barsik) {
+    public BarsikWheelScreen(BarsikEntity barsik, WheelMenu menu, @Nullable WheelMenu parent) {
         super(Text.literal("Барсик"));
         this.barsik = barsik;
+        this.menu = menu;
+        this.parent = parent;
+        this.n = menu.entries().size();
+        this.w = 360.0 / n;
     }
 
     @Override
@@ -53,11 +52,15 @@ public class BarsikWheelScreen extends Screen {
         context.fill(0, 0, this.width, this.height, 0x66000000);
     }
 
-    /** Номер сектора 0..5 по углу (от «вверх» по часовой). Сектор 0 = [300°, 360°). */
-    private static int sectorOf(double dx, double dy) {
+    private double angleOf(double dx, double dy) {
         double a = Math.toDegrees(Math.atan2(dx, -dy));
         if (a < 0) a += 360;
-        return (int) (((a + 60) % 360) / 60);
+        return a;
+    }
+
+    private int sectorOf(double dx, double dy) {
+        double shifted = (angleOf(dx, dy) + w) % 360;
+        return Math.min(n - 1, (int) (shifted / w));
     }
 
     private int hoveredSector(double mx, double my) {
@@ -80,13 +83,12 @@ public class BarsikWheelScreen extends Screen {
         if (d > OUTER - 3 || (d > INNER - 2 && d < INNER + 2)) return COLOR_BORDER;
         if (d < INNER) return centerHover ? COLOR_CENTER_HOVER : COLOR_CENTER;
 
-        double a = Math.toDegrees(Math.atan2(x, -y));
-        if (a < 0) a += 360;
-        double mod = ((a + 60) % 360) % 60;
-        double edgeDeg = Math.min(mod, 60 - mod);
+        double shifted = (angleOf(x, y) + w) % 360;
+        double mod = shifted % w;
+        double edgeDeg = Math.min(mod, w - mod);
         if (Math.toRadians(edgeDeg) * d < 2.0) return COLOR_GAP;
 
-        int sector = (int) (((a + 60) % 360) / 60);
+        int sector = Math.min(n - 1, (int) (shifted / w));
         return sector == hover ? COLOR_HOVER : COLOR_SECTOR;
     }
 
@@ -99,7 +101,6 @@ public class BarsikWheelScreen extends Screen {
         int hover = hoveredSector(mouseX, mouseY);
         boolean centerHover = inCenter(mouseX, mouseY);
 
-        // рисуем колесо горизонтальными полосками одного цвета
         for (int y = -OUTER; y <= OUTER; y += 2) {
             int half = (int) Math.sqrt((double) OUTER * OUTER - (double) y * y);
             int runStart = -half;
@@ -116,13 +117,18 @@ public class BarsikWheelScreen extends Screen {
         }
 
         // иконки и подписи
-        for (int k = 0; k < 6; k++) {
-            double ang = Math.toRadians(60 * k - 30);
+        for (int k = 0; k < n; k++) {
+            Entry e = menu.entries().get(k);
+            double ang = Math.toRadians((k - 0.5) * w);
             int ix = cx + (int) (Math.sin(ang) * 80);
             int iy = cy - (int) (Math.cos(ang) * 80);
-            ctx.drawItem(icons[k], ix - 8, iy - 18);
-            ctx.drawCenteredTextWithShadow(this.textRenderer, Text.literal((k + 1) + " " + NAMES[k]), ix, iy + 4, 0xFFFFFF);
+            ctx.drawItem(e.icon(), ix - 8, iy - 18);
+            ctx.drawCenteredTextWithShadow(this.textRenderer, Text.literal((k + 1) + " " + e.name()), ix, iy + 4, 0xFFFFFF);
         }
+
+        // заголовок меню над колесом
+        ctx.drawCenteredTextWithShadow(this.textRenderer,
+                Text.literal(menu.title()).formatted(Formatting.GOLD, Formatting.BOLD), cx, cy - OUTER - 14, 0xFFFFFF);
 
         // центр: имя и состояние
         ctx.drawCenteredTextWithShadow(this.textRenderer,
@@ -140,8 +146,20 @@ public class BarsikWheelScreen extends Screen {
     }
 
     private void choose(int sector) {
-        send(sector);
-        this.close();
+        if (sector < 0 || sector >= n) return;
+        Entry e = menu.entries().get(sector);
+        if (e.sub() != null) {
+            this.client.setScreen(new BarsikWheelScreen(barsik, e.sub(), menu));
+        } else if (e.action() == -2) {
+            if (parent != null) {
+                this.client.setScreen(new BarsikWheelScreen(barsik, parent, null));
+            } else {
+                this.close();
+            }
+        } else {
+            send(e.action());
+            this.close();
+        }
     }
 
     @Override
@@ -163,11 +181,11 @@ public class BarsikWheelScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_6) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode < GLFW.GLFW_KEY_1 + n) {
             choose(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
-        if (keyCode >= GLFW.GLFW_KEY_KP_1 && keyCode <= GLFW.GLFW_KEY_KP_6) {
+        if (keyCode >= GLFW.GLFW_KEY_KP_1 && keyCode < GLFW.GLFW_KEY_KP_1 + n) {
             choose(keyCode - GLFW.GLFW_KEY_KP_1);
             return true;
         }

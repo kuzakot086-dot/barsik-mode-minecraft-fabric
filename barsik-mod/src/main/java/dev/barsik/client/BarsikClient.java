@@ -40,7 +40,7 @@ public class BarsikClient implements ClientModInitializer {
                     continue;
                 }
                 list.sort(Comparator.comparingDouble(e -> e.squaredDistanceTo(client.player)));
-                client.setScreen(new BarsikWheelScreen(list.get(0)));
+                client.setScreen(new BarsikWheelScreen(list.get(0), BarsikMenus.MAIN, null));
             }
         });
     }

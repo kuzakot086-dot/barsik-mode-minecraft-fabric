@@ -30,7 +30,6 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
-import net.minecraft.util.DyeColor;
 import net.minecraft.util.Hand;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
@@ -45,8 +44,11 @@ public class BarsikEntity extends CatEntity {
     public static final float FOOD_MAX = 20.0f;
     /** Раз в сколько тиков падает сытость (600 тиков = 30 сек). */
     private static final int HUNGER_INTERVAL = 600;
-    /** На сколько падает сытость за интервал. 0.5 -> 20 сытости хватает на ~20 минут. */
-    private static final float HUNGER_STEP = 0.5f;
+    /** Сытость падает за интервал: в покое / на работе. */
+    private static final float HUNGER_IDLE = 0.5f;
+    private static final float HUNGER_WORK = 1.0f;
+    /** Через сколько тиков голода без еды Барсик сам идёт на охоту (600 = 30 сек). */
+    private static final int AUTO_HUNT_DELAY = 600;
 
     private static final TrackedData<Integer> MODE =
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
@@ -54,6 +56,7 @@ public class BarsikEntity extends CatEntity {
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.FLOAT);
 
     private final SimpleInventory inventory = new SimpleInventory(27);
+    private int hungryTicks;
 
     public BarsikEntity(EntityType<? extends CatEntity> type, World world) {
         super(type, world);
@@ -77,12 +80,13 @@ public class BarsikEntity extends CatEntity {
 
     @Override
     protected void initGoals() {
-        // Полностью свои цели вместо кошачьих
         this.goalSelector.add(1, new SwimGoal(this));
-        this.goalSelector.add(2, new FollowModeGoal(this, 1.2, 6.0f, 2.5f));
-        this.goalSelector.add(3, new WanderModeGoal(this, 0.8));
-        this.goalSelector.add(4, new LookAtEntityGoal(this, PlayerEntity.class, 8.0f));
-        this.goalSelector.add(5, new LookAroundGoal(this));
+        this.goalSelector.add(2, new HuntFoodGoal(this));
+        this.goalSelector.add(2, new ChopWoodGoal(this));
+        this.goalSelector.add(3, new FollowModeGoal(this, 1.2, 6.0f, 2.5f));
+        this.goalSelector.add(4, new WanderModeGoal(this, 0.8));
+        this.goalSelector.add(5, new LookAtEntityGoal(this, PlayerEntity.class, 8.0f));
+        this.goalSelector.add(6, new LookAroundGoal(this));
     }
 
     @Nullable
@@ -121,6 +125,23 @@ public class BarsikEntity extends CatEntity {
         return inventory;
     }
 
+    /** Положить предмет в сумку; что не влезло, выпадает на землю. */
+    public void giveItem(ItemStack stack) {
+        if (stack.isEmpty()) return;
+        ItemStack rest = inventory.addStack(stack);
+        if (!rest.isEmpty()) this.dropStack(rest);
+    }
+
+    /** Сколько «питательности» еды лежит в сумке. */
+    public int foodStock() {
+        int sum = 0;
+        for (int i = 0; i < inventory.size(); i++) {
+            ItemStack s = inventory.getStack(i);
+            if (isFood(s)) sum += nutrition(s) * s.getCount();
+        }
+        return sum;
+    }
+
     // ---------- речь ----------
 
     public void say(String message) {
@@ -133,9 +154,13 @@ public class BarsikEntity extends CatEntity {
 
     // ---------- меню ----------
 
-    /** Вызывается на сервере, когда игрок выбрал пункт колеса. */
+    /**
+     * Вызывается на сервере, когда игрок выбрал пункт колеса.
+     * 1 охота, 2 за мной, 3 гуляй, 10 рубка дерева, 99 инвентарь.
+     */
     public void handleAction(ServerPlayerEntity player, int action) {
         switch (action) {
+            case 1 -> startHunt(false);
             case 2 -> {
                 setMode(BarsikMode.FOLLOW);
                 say("Иду за тобой!");
@@ -144,9 +169,23 @@ public class BarsikEntity extends CatEntity {
                 setMode(BarsikMode.WANDER);
                 say("Пойду погуляю, только не уходи далеко.");
             }
+            case 10 -> {
+                setMode(BarsikMode.CHOP);
+                say("Иду рубить дерево!");
+            }
+            case 11 -> say("Урожай я пока собирать не умею, но скоро научусь!");
             case 99 -> openInventory(player);
             default -> say("Это я пока не умею, но скоро научусь!");
         }
+    }
+
+    private void startHunt(boolean auto) {
+        if (foodStock() >= 12) {
+            say("У меня уже есть еда в сумке!");
+            return;
+        }
+        setMode(BarsikMode.HUNT);
+        say(auto ? "Ты меня не покормил, иду охотиться сам!" : "Иду охотиться за едой!");
     }
 
     private void openInventory(ServerPlayerEntity player) {
@@ -233,13 +272,27 @@ public class BarsikEntity extends CatEntity {
         if (this.getWorld().isClient) return;
 
         int t = this.age;
-        if (t % HUNGER_INTERVAL == 0) setFood(getFood() - HUNGER_STEP);
+        BarsikMode mode = getMode();
+        boolean working = mode == BarsikMode.CHOP || mode == BarsikMode.HUNT;
+
+        if (t % HUNGER_INTERVAL == 0) setFood(getFood() - (working ? HUNGER_WORK : HUNGER_IDLE));
         if (t % 40 == 0) tryAutoEat();
 
-        // просит еду (раз в минуту), если голоден и еды в инвентаре нет
-        if (t % 1200 == 0 && getFood() <= 8.0f && !hasFoodInInventory()) {
+        boolean hungry = getFood() <= 8.0f && !hasFoodInInventory();
+
+        // просит еду (раз в минуту)
+        if (t % 1200 == 0 && hungry) {
             say("Я голоден, дай поесть!");
-            // Этап 2: здесь Барсик сам пойдёт на охоту, если еду не дали.
+        }
+
+        // еду не дали -> сам идёт на охоту
+        if (hungry && (mode == BarsikMode.FOLLOW || mode == BarsikMode.WANDER)) {
+            if (++hungryTicks >= AUTO_HUNT_DELAY) {
+                hungryTicks = 0;
+                startHunt(true);
+            }
+        } else {
+            hungryTicks = 0;
         }
 
         // голодание: теряет сердца, но не умирает от голода (останавливается на 1 сердце)

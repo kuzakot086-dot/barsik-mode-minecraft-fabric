@@ -2,7 +2,9 @@ package dev.barsik.entity;
 
 public enum BarsikMode {
     FOLLOW(0),
-    WANDER(1);
+    WANDER(1),
+    CHOP(2),
+    HUNT(3);
 
     public final int id;
 
