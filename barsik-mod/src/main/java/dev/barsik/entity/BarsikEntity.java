@@ -90,7 +90,6 @@ public class BarsikEntity extends CatEntity {
     public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, @Nullable EntityData entityData) {
         EntityData data = super.initialize(world, difficulty, spawnReason, entityData);
         this.setVariant(Registries.CAT_VARIANT.entryOf(CatVariant.RED)); // рыжий
-        this.setCollarColor(DyeColor.RED);
         this.setHealth(this.getMaxHealth());
         return data;
     }
@@ -229,7 +228,7 @@ public class BarsikEntity extends CatEntity {
     }
 
     @Override
-    protected void mobTick() {
+    public void mobTick() {
         super.mobTick();
         if (this.getWorld().isClient) return;
 
