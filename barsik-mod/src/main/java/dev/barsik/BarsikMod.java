@@ -1,8 +1,11 @@
 package dev.barsik;
 
 import dev.barsik.entity.BarsikEntity;
+import dev.barsik.entity.BarsikRegistry;
 import dev.barsik.net.BarsikActionC2S;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
@@ -12,10 +15,14 @@ import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnGroup;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemGroups;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.SpawnEggItem;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
+import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Identifier;
 
 public class BarsikMod implements ModInitializer {
@@ -52,5 +59,29 @@ public class BarsikMod implements ModInitializer {
                 barsik.handleAction(player, payload.action());
             }
         });
+
+        // Лимит: один Барсик на игрока. Яйцо призыва не работает, если Барсик у игрока уже есть.
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            ItemStack stack = player.getStackInHand(hand);
+            if (!world.isClient && stack.isOf(BARSIK_SPAWN_EGG) && player instanceof ServerPlayerEntity sp
+                    && sp.getServer() != null
+                    && BarsikRegistry.get(sp.getServer()).has(sp.getUuid())) {
+                sp.sendMessage(Text.literal("У тебя уже есть Барсик! Можно иметь только одного."), true);
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+
+        // /barsik reset (для операторов): сбросить запись о своём Барсике, если он потерялся
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+                dispatcher.register(CommandManager.literal("barsik")
+                        .requires(source -> source.hasPermissionLevel(2))
+                        .then(CommandManager.literal("reset").executes(ctx -> {
+                            ServerPlayerEntity p = ctx.getSource().getPlayerOrThrow();
+                            BarsikRegistry.get(ctx.getSource().getServer()).unregisterOwner(p.getUuid());
+                            ctx.getSource().sendFeedback(
+                                    () -> Text.literal("Запись о твоём Барсике сброшена. Можно призвать нового."), false);
+                            return 1;
+                        }))));
     }
 }

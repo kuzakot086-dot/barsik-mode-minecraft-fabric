@@ -21,7 +21,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
-/** Барсик находит ближайшее настоящее дерево, подходит и срубает его брёвна. */
+/** Барсик находит ближайшее настоящее дерево, подходит и срубает брёвна (скорость зависит от уровня инструмента). */
 public class ChopWoodGoal extends Goal {
     private static final int TARGET_LOGS = 32;
     private static final int SEARCH_RADIUS = 16;
@@ -31,8 +31,11 @@ public class ChopWoodGoal extends Goal {
     private final ArrayDeque<BlockPos> logs = new ArrayDeque<>();
     private final Set<BlockPos> rejected = new HashSet<>();
     private BlockPos base;
+    private BlockPos breaking;
+    private long breakStart;
+    private int breakNeeded;
+    private long lastSwing;
     private int chopped;
-    private int cooldown;
     private int repath;
     private int pathFails;
 
@@ -56,8 +59,8 @@ public class ChopWoodGoal extends Goal {
         logs.clear();
         rejected.clear();
         base = null;
+        breaking = null;
         chopped = 0;
-        cooldown = 0;
         repath = 0;
         pathFails = 0;
     }
@@ -65,10 +68,19 @@ public class ChopWoodGoal extends Goal {
     @Override
     public void stop() {
         barsik.getNavigation().stop();
+        clearCrack();
+    }
+
+    private void clearCrack() {
+        if (breaking != null) {
+            barsik.getWorld().setBlockBreakingInfo(barsik.getId(), breaking, -1);
+            breaking = null;
+        }
     }
 
     private void finish(String message) {
         barsik.getNavigation().stop();
+        clearCrack();
         barsik.setMode(BarsikMode.FOLLOW);
         barsik.say(message);
     }
@@ -78,6 +90,7 @@ public class ChopWoodGoal extends Goal {
         if (!(barsik.getWorld() instanceof ServerWorld world)) return;
 
         if (logs.isEmpty()) {
+            clearCrack();
             if (chopped >= TARGET_LOGS) {
                 finish("Готово! Нарубил брёвен: " + chopped + ". Лежат в моей сумке.");
                 return;
@@ -99,22 +112,41 @@ public class ChopWoodGoal extends Goal {
             barsik.getNavigation().stop();
             BlockPos first = logs.peekFirst();
             barsik.getLookControl().lookAt(Vec3d.ofCenter(first));
-            if (--cooldown <= 0) {
-                chopOne(world);
-                cooldown = 5;
+            long now = world.getTime();
+
+            if (breaking == null || !breaking.equals(first)) {
+                clearCrack();
+                breaking = first;
+                breakStart = now;
+                breakNeeded = BarsikTools.breakTicks(world, first, world.getBlockState(first), barsik.getToolTier());
             }
-        } else if (--repath <= 0) {
-            repath = 10;
-            Path path = barsik.getNavigation().findPathTo(base, 1);
-            if (path == null) {
-                if (++pathFails >= 4) {
-                    // до этого дерева не добраться, пробуем другое
-                    logs.clear();
-                    pathFails = 0;
-                }
+            if (now - lastSwing >= 6) {
+                barsik.swingHand(Hand.MAIN_HAND);
+                lastSwing = now;
+            }
+            long elapsed = now - breakStart;
+            if (elapsed >= breakNeeded) {
+                world.setBlockBreakingInfo(barsik.getId(), first, -1);
+                breaking = null;
+                chopOne(world);
             } else {
-                pathFails = 0;
-                barsik.getNavigation().startMovingAlong(path, 1.1);
+                world.setBlockBreakingInfo(barsik.getId(), first, (int) Math.min(9, elapsed * 10 / breakNeeded));
+            }
+        } else {
+            clearCrack();
+            if (--repath <= 0) {
+                repath = 10;
+                Path path = barsik.getNavigation().findPathTo(base, 1);
+                if (path == null) {
+                    if (++pathFails >= 4) {
+                        // до этого дерева не добраться, пробуем другое
+                        logs.clear();
+                        pathFails = 0;
+                    }
+                } else {
+                    pathFails = 0;
+                    barsik.getNavigation().startMovingAlong(path, 1.1);
+                }
             }
         }
     }
@@ -131,7 +163,6 @@ public class ChopWoodGoal extends Goal {
             }
             chopped++;
         }
-        barsik.swingHand(Hand.MAIN_HAND);
         if (!logs.isEmpty()) base = logs.peekFirst();
     }
 

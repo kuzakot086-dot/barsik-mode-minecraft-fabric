@@ -1,7 +1,9 @@
 package dev.barsik.entity;
 
+import java.util.function.Predicate;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.FoodComponent;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -12,6 +14,7 @@ import net.minecraft.entity.ai.goal.LookAtEntityGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
@@ -20,12 +23,16 @@ import net.minecraft.entity.passive.CatEntity;
 import net.minecraft.entity.passive.CatVariant;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.SimpleInventory;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.screen.GenericContainerScreenHandler;
 import net.minecraft.screen.SimpleNamedScreenHandlerFactory;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
@@ -44,7 +51,6 @@ public class BarsikEntity extends CatEntity {
     public static final float FOOD_MAX = 20.0f;
     /** Раз в сколько тиков падает сытость (600 тиков = 30 сек). */
     private static final int HUNGER_INTERVAL = 600;
-    /** Сытость падает за интервал: в покое / на работе. */
     private static final float HUNGER_IDLE = 0.5f;
     private static final float HUNGER_WORK = 1.0f;
     /** Через сколько тиков голода без еды Барсик сам идёт на охоту (600 = 30 сек). */
@@ -54,6 +60,8 @@ public class BarsikEntity extends CatEntity {
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
     private static final TrackedData<Float> FOOD =
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.FLOAT);
+    private static final TrackedData<Integer> TOOL_TIER =
+            DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
 
     private final SimpleInventory inventory = new SimpleInventory(27);
     private int hungryTicks;
@@ -76,6 +84,7 @@ public class BarsikEntity extends CatEntity {
         super.initDataTracker(builder);
         builder.add(MODE, BarsikMode.FOLLOW.id);
         builder.add(FOOD, FOOD_MAX);
+        builder.add(TOOL_TIER, 0);
     }
 
     @Override
@@ -83,6 +92,7 @@ public class BarsikEntity extends CatEntity {
         this.goalSelector.add(1, new SwimGoal(this));
         this.goalSelector.add(2, new HuntFoodGoal(this));
         this.goalSelector.add(2, new ChopWoodGoal(this));
+        this.goalSelector.add(2, new HarvestGoal(this));
         this.goalSelector.add(3, new FollowModeGoal(this, 1.2, 6.0f, 2.5f));
         this.goalSelector.add(4, new WanderModeGoal(this, 0.8));
         this.goalSelector.add(5, new LookAtEntityGoal(this, PlayerEntity.class, 8.0f));
@@ -121,6 +131,18 @@ public class BarsikEntity extends CatEntity {
         this.dataTracker.set(FOOD, Math.max(0.0f, Math.min(FOOD_MAX, value)));
     }
 
+    public int getToolTier() {
+        return this.dataTracker.get(TOOL_TIER);
+    }
+
+    public void setToolTier(int tier) {
+        int t = Math.max(0, Math.min(BarsikTools.MAX_TIER, tier));
+        this.dataTracker.set(TOOL_TIER, t);
+        // чем лучше инструмент, тем сильнее удар
+        EntityAttributeInstance dmg = this.getAttributeInstance(EntityAttributes.GENERIC_ATTACK_DAMAGE);
+        if (dmg != null) dmg.setBaseValue(3.0 + t * 1.5);
+    }
+
     public SimpleInventory getBarsikInventory() {
         return inventory;
     }
@@ -132,6 +154,18 @@ public class BarsikEntity extends CatEntity {
         if (!rest.isEmpty()) this.dropStack(rest);
     }
 
+    /** Забрать один предмет такого типа из сумки (например, семя для посадки). */
+    public boolean takeOne(Item item) {
+        for (int i = 0; i < inventory.size(); i++) {
+            ItemStack s = inventory.getStack(i);
+            if (!s.isEmpty() && s.isOf(item)) {
+                s.decrement(1);
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Сколько «питательности» еды лежит в сумке. */
     public int foodStock() {
         int sum = 0;
@@ -140,6 +174,26 @@ public class BarsikEntity extends CatEntity {
             if (isFood(s)) sum += nutrition(s) * s.getCount();
         }
         return sum;
+    }
+
+    private int countItems(Predicate<ItemStack> predicate) {
+        int c = 0;
+        for (int i = 0; i < inventory.size(); i++) {
+            ItemStack s = inventory.getStack(i);
+            if (!s.isEmpty() && predicate.test(s)) c += s.getCount();
+        }
+        return c;
+    }
+
+    private void removeItems(Predicate<ItemStack> predicate, int amount) {
+        for (int i = 0; i < inventory.size() && amount > 0; i++) {
+            ItemStack s = inventory.getStack(i);
+            if (!s.isEmpty() && predicate.test(s)) {
+                int take = Math.min(amount, s.getCount());
+                s.decrement(take);
+                amount -= take;
+            }
+        }
     }
 
     // ---------- речь ----------
@@ -156,7 +210,7 @@ public class BarsikEntity extends CatEntity {
 
     /**
      * Вызывается на сервере, когда игрок выбрал пункт колеса.
-     * 1 охота, 2 за мной, 3 гуляй, 10 рубка дерева, 99 инвентарь.
+     * 1 охота, 2 за мной, 3 гуляй, 10 рубка дерева, 11 урожай, 20 улучшить инструмент, 99 инвентарь.
      */
     public void handleAction(ServerPlayerEntity player, int action) {
         switch (action) {
@@ -171,9 +225,13 @@ public class BarsikEntity extends CatEntity {
             }
             case 10 -> {
                 setMode(BarsikMode.CHOP);
-                say("Иду рубить дерево!");
+                say("Иду рубить дерево! Инструмент: " + BarsikTools.name(getToolTier()).toLowerCase() + ".");
             }
-            case 11 -> say("Урожай я пока собирать не умею, но скоро научусь!");
+            case 11 -> {
+                setMode(BarsikMode.HARVEST);
+                say("Иду собирать урожай!");
+            }
+            case 20 -> upgradeTool();
             case 99 -> openInventory(player);
             default -> say("Это я пока не умею, но скоро научусь!");
         }
@@ -186,6 +244,47 @@ public class BarsikEntity extends CatEntity {
         }
         setMode(BarsikMode.HUNT);
         say(auto ? "Ты меня не покормил, иду охотиться сам!" : "Иду охотиться за едой!");
+    }
+
+    /** Улучшение инструмента: рука -> дерево -> камень -> железо -> алмаз. Материалы берутся из сумки Барсика. */
+    private void upgradeTool() {
+        int next = getToolTier() + 1;
+        if (next > BarsikTools.MAX_TIER) {
+            say("У меня уже алмазный инструмент, лучше не бывает!");
+            return;
+        }
+
+        Predicate<ItemStack> material;
+        int need;
+        String what;
+        if (next == 1) {
+            material = s -> s.isIn(ItemTags.LOGS);
+            need = 8;
+            what = "8 брёвен";
+        } else if (next == 2) {
+            material = s -> s.isIn(ItemTags.STONE_TOOL_MATERIALS);
+            need = 16;
+            what = "16 булыжника";
+        } else if (next == 3) {
+            material = s -> s.isOf(Items.IRON_INGOT);
+            need = 8;
+            what = "8 железных слитков";
+        } else {
+            material = s -> s.isOf(Items.DIAMOND);
+            need = 3;
+            what = "3 алмаза";
+        }
+
+        int have = countItems(material);
+        if (have < need) {
+            say("Чтобы работать «" + BarsikTools.name(next).toLowerCase() + "» инструментом, мне нужно "
+                    + what + " в сумке (сейчас " + have + "). Положи их мне: правый клик по мне.");
+            return;
+        }
+        removeItems(material, need);
+        setToolTier(next);
+        this.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+        say("Спасибо! Теперь мой инструмент: " + BarsikTools.name(next).toLowerCase() + ".");
     }
 
     private void openInventory(ServerPlayerEntity player) {
@@ -201,9 +300,18 @@ public class BarsikEntity extends CatEntity {
         if (hand != Hand.MAIN_HAND) return ActionResult.PASS;
         boolean client = this.getWorld().isClient;
 
-        // Первый клик: Барсик выбирает хозяина
+        // Первый клик: Барсик выбирает хозяина (но только один Барсик на игрока)
         if (this.getOwnerUuid() == null) {
-            if (!client) {
+            if (!client && player instanceof ServerPlayerEntity sp) {
+                MinecraftServer server = sp.getServer();
+                if (server != null) {
+                    BarsikRegistry registry = BarsikRegistry.get(server);
+                    if (registry.hasOther(sp.getUuid(), this.getUuid())) {
+                        sp.sendMessage(Text.literal("У тебя уже есть Барсик! Можно иметь только одного."), true);
+                        return ActionResult.success(false);
+                    }
+                    registry.register(sp.getUuid(), this.getUuid());
+                }
                 this.setTamed(true, true);
                 this.setOwner(player);
                 say("Привет! Я Барсик. Нажми R, чтобы открыть моё меню.");
@@ -273,7 +381,16 @@ public class BarsikEntity extends CatEntity {
 
         int t = this.age;
         BarsikMode mode = getMode();
-        boolean working = mode == BarsikMode.CHOP || mode == BarsikMode.HUNT;
+        boolean working = mode == BarsikMode.CHOP || mode == BarsikMode.HUNT || mode == BarsikMode.HARVEST;
+
+        // запись в реестре «один Барсик на игрока» (для Барсиков из старых версий мода)
+        if (t % 200 == 7 && this.getOwnerUuid() != null) {
+            MinecraftServer server = this.getWorld().getServer();
+            if (server != null) {
+                BarsikRegistry registry = BarsikRegistry.get(server);
+                if (!registry.has(this.getOwnerUuid())) registry.register(this.getOwnerUuid(), this.getUuid());
+            }
+        }
 
         if (t % HUNGER_INTERVAL == 0) setFood(getFood() - (working ? HUNGER_WORK : HUNGER_IDLE));
         if (t % 40 == 0) tryAutoEat();
@@ -305,6 +422,19 @@ public class BarsikEntity extends CatEntity {
         }
     }
 
+    // ---------- удаление из мира ----------
+
+    @Override
+    public void remove(Entity.RemovalReason reason) {
+        if (!this.getWorld().isClient && reason.shouldDestroy() && this.getOwnerUuid() != null) {
+            MinecraftServer server = this.getWorld().getServer();
+            if (server != null) {
+                BarsikRegistry.get(server).unregister(this.getOwnerUuid(), this.getUuid());
+            }
+        }
+        super.remove(reason);
+    }
+
     // ---------- сохранение ----------
 
     @Override
@@ -312,6 +442,7 @@ public class BarsikEntity extends CatEntity {
         super.writeCustomDataToNbt(nbt);
         nbt.putInt("BarsikMode", getMode().id);
         nbt.putFloat("BarsikFood", getFood());
+        nbt.putInt("BarsikTool", getToolTier());
         nbt.put("BarsikInv", inventory.toNbtList(this.getRegistryManager()));
     }
 
@@ -320,6 +451,7 @@ public class BarsikEntity extends CatEntity {
         super.readCustomDataFromNbt(nbt);
         if (nbt.contains("BarsikMode")) setMode(BarsikMode.byId(nbt.getInt("BarsikMode")));
         if (nbt.contains("BarsikFood")) setFood(nbt.getFloat("BarsikFood"));
+        if (nbt.contains("BarsikTool")) setToolTier(nbt.getInt("BarsikTool"));
         if (nbt.contains("BarsikInv", NbtElement.LIST_TYPE)) {
             inventory.readNbtList(nbt.getList("BarsikInv", NbtElement.COMPOUND_TYPE), this.getRegistryManager());
         }

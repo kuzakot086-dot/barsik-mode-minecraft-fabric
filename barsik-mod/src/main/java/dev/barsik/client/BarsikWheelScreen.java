@@ -2,6 +2,7 @@ package dev.barsik.client;
 
 import dev.barsik.client.WheelMenu.Entry;
 import dev.barsik.entity.BarsikEntity;
+import dev.barsik.entity.BarsikTools;
 import dev.barsik.net.BarsikActionC2S;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
@@ -132,13 +133,15 @@ public class BarsikWheelScreen extends Screen {
 
         // центр: имя и состояние
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("БАРСИК").formatted(Formatting.GOLD, Formatting.BOLD), cx, cy - 20, 0xFFFFFF);
+                Text.literal("БАРСИК").formatted(Formatting.GOLD, Formatting.BOLD), cx, cy - 26, 0xFFFFFF);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("HP " + (int) barsik.getHealth() + "/" + (int) barsik.getMaxHealth()), cx, cy - 8, 0xFF6B6B);
+                Text.literal("HP " + (int) barsik.getHealth() + "/" + (int) barsik.getMaxHealth()), cx, cy - 15, 0xFF6B6B);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("Сыт " + (int) barsik.getFood() + "/" + (int) BarsikEntity.FOOD_MAX), cx, cy + 3, 0xE8C27A);
+                Text.literal("Сыт " + (int) barsik.getFood() + "/" + (int) BarsikEntity.FOOD_MAX), cx, cy - 4, 0xE8C27A);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("[клик: сумка]").formatted(Formatting.GRAY), cx, cy + 15, 0xAAAAAA);
+                Text.literal("Инстр: " + BarsikTools.shortName(barsik.getToolTier())), cx, cy + 7, 0x9FD3FF);
+        ctx.drawCenteredTextWithShadow(this.textRenderer,
+                Text.literal("[клик: сумка]").formatted(Formatting.GRAY), cx, cy + 19, 0xAAAAAA);
     }
 
     private void send(int action) {

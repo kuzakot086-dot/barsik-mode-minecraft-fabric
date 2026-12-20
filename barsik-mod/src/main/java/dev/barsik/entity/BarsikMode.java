@@ -4,7 +4,8 @@ public enum BarsikMode {
     FOLLOW(0),
     WANDER(1),
     CHOP(2),
-    HUNT(3);
+    HUNT(3),
+    HARVEST(4);
 
     public final int id;
 
