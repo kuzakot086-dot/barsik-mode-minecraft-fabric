@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "barsik",
+  "version": "${version}",
+  "name": "Барсик",
+  "description": "Кот-помощник Барсик: ходит за вами, голодает, имеет инвентарь и меню-колесо.",
+  "authors": ["you"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.barsik.BarsikMod"],
+    "client": ["dev.barsik.client.BarsikClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
