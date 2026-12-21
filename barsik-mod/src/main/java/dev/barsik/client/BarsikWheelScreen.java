@@ -139,7 +139,7 @@ public class BarsikWheelScreen extends Screen {
         ctx.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal("Сыт " + (int) barsik.getFood() + "/" + (int) BarsikEntity.FOOD_MAX), cx, cy - 4, 0xE8C27A);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("Инстр: " + BarsikTools.shortName(barsik.getToolTier())), cx, cy + 7, 0x9FD3FF);
+                Text.literal("Ур. " + barsik.getLevel() + " | " + BarsikTools.shortName(barsik.getToolTier())), cx, cy + 7, 0x9FD3FF);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal("[клик: сумка]").formatted(Formatting.GRAY), cx, cy + 19, 0xAAAAAA);
     }
@@ -153,6 +153,8 @@ public class BarsikWheelScreen extends Screen {
         Entry e = menu.entries().get(sector);
         if (e.sub() != null) {
             this.client.setScreen(new BarsikWheelScreen(barsik, e.sub(), menu));
+        } else if (e.action() == -3) {
+            this.client.setScreen(new BarsikSkillsScreen(barsik));
         } else if (e.action() == -2) {
             if (parent != null) {
                 this.client.setScreen(new BarsikWheelScreen(barsik, parent, null));

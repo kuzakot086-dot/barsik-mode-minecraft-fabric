@@ -7,7 +7,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.render.entity.CatEntityRenderer;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
@@ -20,8 +19,7 @@ public class BarsikClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        // Барсик выглядит как обычный кот (рыжий вариант задаётся на сервере)
-        EntityRendererRegistry.register(BarsikMod.BARSIK, CatEntityRenderer::new);
+        EntityRendererRegistry.register(BarsikMod.BARSIK, BarsikRenderer::new);
 
         MENU_KEY = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.barsik.menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.categories.barsik"));

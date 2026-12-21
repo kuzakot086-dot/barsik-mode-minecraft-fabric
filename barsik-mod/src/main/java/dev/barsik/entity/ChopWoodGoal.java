@@ -25,7 +25,6 @@ import net.minecraft.util.math.Vec3d;
 public class ChopWoodGoal extends Goal {
     private static final int TARGET_LOGS = 32;
     private static final int SEARCH_RADIUS = 16;
-    private static final int MAX_OWNER_DISTANCE = 48;
 
     private final BarsikEntity barsik;
     private final ArrayDeque<BlockPos> logs = new ArrayDeque<>();
@@ -162,6 +161,7 @@ public class ChopWoodGoal extends Goal {
                 barsik.giveItem(drop);
             }
             chopped++;
+            barsik.addXp(1);
         }
         if (!logs.isEmpty()) base = logs.peekFirst();
     }
@@ -188,7 +188,8 @@ public class ChopWoodGoal extends Goal {
             rejected.addAll(group);
 
             if (!isNaturalTree(world, group)) continue;
-            if (owner != null && candidate.getSquaredDistance(owner.getBlockPos()) > MAX_OWNER_DISTANCE * MAX_OWNER_DISTANCE) continue;
+            double limit = barsik.getIndependenceRadius();
+            if (owner != null && candidate.getSquaredDistance(owner.getBlockPos()) > limit * limit) continue;
 
             group.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY)
                     .thenComparingDouble(p -> p.getSquaredDistance(origin)));

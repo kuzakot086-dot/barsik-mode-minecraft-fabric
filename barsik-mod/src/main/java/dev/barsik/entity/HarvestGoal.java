@@ -27,8 +27,6 @@ import java.util.List;
  * сразу сажает заново, а пустую грядку засеивает, если в сумке есть семена.
  */
 public class HarvestGoal extends Goal {
-    private static final int RADIUS = 14;
-    private static final int MAX_OWNER_DISTANCE = 48;
 
     private final BarsikEntity barsik;
     private final Set<BlockPos> skip = new HashSet<>();
@@ -101,12 +99,14 @@ public class HarvestGoal extends Goal {
         BlockPos origin = barsik.getBlockPos();
         LivingEntity owner = barsik.getOwner();
         Item seed = findSeedItem();
+        int radius = barsik.getHarvestRadius();
+        double limit = barsik.getIndependenceRadius();
 
         double best = Double.MAX_VALUE;
         BlockPos bestPos = null;
         boolean bestPlant = false;
 
-        for (BlockPos p : BlockPos.iterate(origin.add(-RADIUS, -3, -RADIUS), origin.add(RADIUS, 3, RADIUS))) {
+        for (BlockPos p : BlockPos.iterate(origin.add(-radius, -3, -radius), origin.add(radius, 3, radius))) {
             if (skip.contains(p)) continue;
             if (!world.getBlockState(p.down()).isOf(Blocks.FARMLAND)) continue;
 
@@ -115,7 +115,7 @@ public class HarvestGoal extends Goal {
             boolean plant = !harvest && seed != null && s.isAir();
             if (!harvest && !plant) continue;
 
-            if (owner != null && p.getSquaredDistance(owner.getBlockPos()) > MAX_OWNER_DISTANCE * MAX_OWNER_DISTANCE) continue;
+            if (owner != null && p.getSquaredDistance(owner.getBlockPos()) > limit * limit) continue;
 
             double d = p.getSquaredDistance(origin);
             if (d < best) {
@@ -203,6 +203,7 @@ public class HarvestGoal extends Goal {
                 barsik.giveItem(drop);
             }
             harvested++;
+            barsik.addXp(1);
             // сразу сажаем заново
             if (barsik.takeOne(seedItem)) {
                 world.setBlockState(target, cropBlock.getDefaultState());

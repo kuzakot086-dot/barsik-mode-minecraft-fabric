@@ -85,6 +85,7 @@ public class HuntFoodGoal extends Goal {
         if (target == null || !target.isAlive()) {
             if (target != null) {
                 killed++;
+                barsik.addXp(5);
                 collectLoot();
                 target = null;
             }
