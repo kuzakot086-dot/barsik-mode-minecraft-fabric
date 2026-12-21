@@ -23,7 +23,6 @@ import net.minecraft.util.math.Vec3d;
 
 /** Барсик находит ближайшее настоящее дерево, подходит и срубает брёвна (скорость зависит от уровня инструмента). */
 public class ChopWoodGoal extends Goal {
-    private static final int TARGET_LOGS = 32;
     private static final int SEARCH_RADIUS = 16;
 
     private final BarsikEntity barsik;
@@ -90,7 +89,7 @@ public class ChopWoodGoal extends Goal {
 
         if (logs.isEmpty()) {
             clearCrack();
-            if (chopped >= TARGET_LOGS) {
+            if (chopped >= barsik.getChopTarget()) {
                 finish("Готово! Нарубил брёвен: " + chopped + ". Лежат в моей сумке.");
                 return;
             }
@@ -161,7 +160,7 @@ public class ChopWoodGoal extends Goal {
                 barsik.giveItem(drop);
             }
             chopped++;
-            barsik.addXp(1);
+            if (chopped % 2 == 0) barsik.addXp(1);
         }
         if (!logs.isEmpty()) base = logs.peekFirst();
     }

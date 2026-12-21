@@ -203,7 +203,7 @@ public class HarvestGoal extends Goal {
                 barsik.giveItem(drop);
             }
             harvested++;
-            barsik.addXp(1);
+            if (harvested % 2 == 0) barsik.addXp(1);
             // сразу сажаем заново
             if (barsik.takeOne(seedItem)) {
                 world.setBlockState(target, cropBlock.getDefaultState());

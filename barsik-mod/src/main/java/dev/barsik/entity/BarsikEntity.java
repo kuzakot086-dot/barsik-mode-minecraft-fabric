@@ -48,7 +48,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public class BarsikEntity extends CatEntity {
     public static final float FOOD_MAX = 20.0f;
-    public static final int MAX_LEVEL = 12;
+    public static final int MAX_LEVEL = 30;
 
     /** Раз в сколько тиков падает сытость (600 тиков = 30 сек). */
     private static final int HUNGER_INTERVAL = 600;
@@ -71,10 +71,11 @@ public class BarsikEntity extends CatEntity {
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
     private static final TrackedData<Integer> POINTS =
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
-    private static final TrackedData<Integer> HARVEST_LEVEL =
+    /** Уровни навыков (BarsikSkills), упакованные по 4 бита: хранится (уровень - 1). */
+    private static final TrackedData<Integer> SKILLS =
             DataTracker.registerData(BarsikEntity.class, TrackedDataHandlerRegistry.INTEGER);
 
-    private final SimpleInventory inventory = new SimpleInventory(27);
+    private final SimpleInventory inventory = new SimpleInventory(54);
     private int hungryTicks;
     private int lastBlockLearn = -100;
     private int scaredCooldown;
@@ -102,7 +103,7 @@ public class BarsikEntity extends CatEntity {
         builder.add(LEVEL, 1);
         builder.add(XP, 0);
         builder.add(POINTS, 0);
-        builder.add(HARVEST_LEVEL, 1);
+        builder.add(SKILLS, 0);
     }
 
     @Override
@@ -122,6 +123,7 @@ public class BarsikEntity extends CatEntity {
     public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, @Nullable EntityData entityData) {
         EntityData data = super.initialize(world, difficulty, spawnReason, entityData);
         this.setVariant(Registries.CAT_VARIANT.entryOf(CatVariant.RED));
+        applySkillEffects(false);
         this.setHealth(this.getMaxHealth());
         applyScale();
         return data;
@@ -166,19 +168,27 @@ public class BarsikEntity extends CatEntity {
         return this.dataTracker.get(POINTS);
     }
 
-    public int getHarvestLevel() {
-        return this.dataTracker.get(HARVEST_LEVEL);
+    /** Уровень навыка (1 и выше). */
+    public int getSkill(BarsikSkills skill) {
+        return ((this.dataTracker.get(SKILLS) >> (4 * skill.slot)) & 15) + 1;
+    }
+
+    private void setSkill(BarsikSkills skill, int level) {
+        int shift = 4 * skill.slot;
+        int packed = this.dataTracker.get(SKILLS);
+        packed = (packed & ~(15 << shift)) | (((level - 1) & 15) << shift);
+        this.dataTracker.set(SKILLS, packed);
     }
 
     /** Сколько опыта нужно, чтобы перейти с уровня level на следующий. */
     public static int xpNeeded(int level) {
-        return 30 + 15 * (level - 1);
+        return 60 + 3 * (level - 1);
     }
 
-    /** Размер Барсика: от 0.45 на первом уровне до 1.0 на двенадцатом. */
+    /** Размер Барсика: от 0.45 на первом уровне до 1.0 на двадцатом (дальше не растёт). */
     public static double scaleForLevel(int level) {
-        int l = Math.max(1, Math.min(MAX_LEVEL, level));
-        return 0.45 + (l - 1) * (0.55 / (MAX_LEVEL - 1));
+        int l = Math.max(1, Math.min(20, level));
+        return 0.45 + (l - 1) * (0.55 / 19.0);
     }
 
     private void applyScale() {
@@ -190,9 +200,9 @@ public class BarsikEntity extends CatEntity {
         }
     }
 
-    /** Порог света: ниже него Барсик боится. Чем выше уровень, тем он храбрее (на 8 уровне и выше не боится). */
+    /** Порог света: ниже него Барсик боится. Чем выше уровень, тем он храбрее (с 12 уровня не боится). */
     public int getFearThreshold() {
-        return Math.max(0, 8 - getLevel());
+        return Math.max(0, 8 - (getLevel() * 2) / 3);
     }
 
     public boolean isScared() {
@@ -201,17 +211,32 @@ public class BarsikEntity extends CatEntity {
 
     /** На сколько блоков от хозяина Барсик отходит по делам. Растёт с уровнем. */
     public int getIndependenceRadius() {
-        return 12 + 4 * getLevel();
+        return Math.min(80, 12 + 2 * getLevel());
     }
 
     /** Радиус сбора урожая зависит от навыка «Урожай». */
     public int getHarvestRadius() {
-        return BarsikTools.harvestRadius(getHarvestLevel());
+        return BarsikSkills.harvestRadius(getSkill(BarsikSkills.HARVEST));
+    }
+
+    /** Сколько брёвен срубает за одну просьбу (навык «Дровосек»). */
+    public int getChopTarget() {
+        return BarsikSkills.chopTarget(getSkill(BarsikSkills.CHOP));
+    }
+
+    /** Радиус поиска дичи (навык «Охота»). */
+    public int getHuntRadius() {
+        return BarsikSkills.huntRadius(getSkill(BarsikSkills.HUNT));
+    }
+
+    /** Сколько рядов в сумке открыто (навык «Сумка»). */
+    public int getBagRows() {
+        return BarsikSkills.bagRows(getSkill(BarsikSkills.BAG));
     }
 
     /** Через сколько тиков голода без еды Барсик сам идёт охотиться. Чем выше уровень, тем быстрее. */
     public int getAutoHuntDelay() {
-        return Math.max(200, 700 - 40 * getLevel());
+        return Math.max(200, 700 - 20 * getLevel());
     }
 
     public SimpleInventory getBarsikInventory() {
@@ -221,8 +246,23 @@ public class BarsikEntity extends CatEntity {
     /** Положить предмет в сумку; что не влезло, выпадает на землю. */
     public void giveItem(ItemStack stack) {
         if (stack.isEmpty()) return;
-        ItemStack rest = inventory.addStack(stack);
-        if (!rest.isEmpty()) this.dropStack(rest);
+        int capacity = Math.min(inventory.size(), getBagRows() * 9);
+        // сначала доукладываем в уже начатые стаки
+        for (int i = 0; i < capacity && !stack.isEmpty(); i++) {
+            ItemStack s = inventory.getStack(i);
+            if (!s.isEmpty() && ItemStack.areItemsAndComponentsEqual(s, stack) && s.getCount() < s.getMaxCount()) {
+                int move = Math.min(stack.getCount(), s.getMaxCount() - s.getCount());
+                s.increment(move);
+                stack.decrement(move);
+            }
+        }
+        // потом в пустые слоты
+        for (int i = 0; i < capacity && !stack.isEmpty(); i++) {
+            if (inventory.getStack(i).isEmpty()) {
+                inventory.setStack(i, stack.copyAndEmpty());
+            }
+        }
+        if (!stack.isEmpty()) this.dropStack(stack);
     }
 
     /** Забрать один предмет такого типа из сумки (например, семя для посадки). */
@@ -251,14 +291,14 @@ public class BarsikEntity extends CatEntity {
 
     /** Барсик «запоминает» то, что вы делаете рядом: добыча блоков (не чаще раза в секунду). */
     public void learnFromBlock() {
-        if (this.age - lastBlockLearn < 20) return;
+        if (this.age - lastBlockLearn < 60) return;
         lastBlockLearn = this.age;
         addXp(1);
     }
 
     /** Барсик запоминает, как вы побеждаете мобов рядом. */
     public void learnFromKill() {
-        addXp(5);
+        addXp(3);
     }
 
     public void addXp(int amount) {
@@ -309,26 +349,47 @@ public class BarsikEntity extends CatEntity {
         say("Теперь я работаю инструментом: " + BarsikTools.name(next).toLowerCase() + "!");
     }
 
-    public void upgradeHarvest() {
-        int level = getHarvestLevel();
-        if (level >= BarsikTools.HARVEST_MAX) {
-            say("Урожай я уже собираю на максимуме!");
+    /** Улучшение любого навыка за очки (кроме инструментов). */
+    public void upgradeSkill(BarsikSkills skill) {
+        int level = getSkill(skill);
+        if (level >= skill.maxLevel()) {
+            say("Навык «" + skill.title + "» у меня уже на максимуме!");
             return;
         }
-        int needLevel = BarsikTools.harvestMinLevel(level);
+        int needLevel = skill.minLevel(level);
         if (getLevel() < needLevel) {
-            say("Чтобы лучше собирать урожай, мне нужен уровень " + needLevel + ".");
+            say("Чтобы улучшить «" + skill.title + "», мне нужен уровень " + needLevel + ".");
             return;
         }
-        int cost = BarsikTools.harvestCost(level);
+        int cost = skill.cost(level);
         if (getPoints() < cost) {
             say("Не хватает очков навыков: нужно " + cost + ", у меня " + getPoints() + ".");
             return;
         }
         this.dataTracker.set(POINTS, getPoints() - cost);
-        this.dataTracker.set(HARVEST_LEVEL, level + 1);
+        setSkill(skill, level + 1);
+        applySkillEffects(true);
         this.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-        say("Теперь я собираю урожай в радиусе " + BarsikTools.harvestRadius(level + 1) + " блоков!");
+        say("Улучшил навык «" + skill.title + "»! " + skill.valueText(level + 1) + ".");
+    }
+
+    /** Применяет навыки к характеристикам: здоровье, скорость, сила удара. */
+    private void applySkillEffects(boolean healOnIncrease) {
+        EntityAttributeInstance hp = this.getAttributeInstance(EntityAttributes.GENERIC_MAX_HEALTH);
+        double wantHp = BarsikSkills.maxHealth(getSkill(BarsikSkills.HEALTH));
+        if (hp != null && Math.abs(hp.getBaseValue() - wantHp) > 0.001) {
+            double diff = wantHp - hp.getBaseValue();
+            hp.setBaseValue(wantHp);
+            if (healOnIncrease && diff > 0) this.setHealth(this.getHealth() + (float) diff);
+        }
+
+        EntityAttributeInstance speed = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+        double wantSpeed = BarsikSkills.speed(getSkill(BarsikSkills.SPEED));
+        if (speed != null && Math.abs(speed.getBaseValue() - wantSpeed) > 0.0001) speed.setBaseValue(wantSpeed);
+
+        EntityAttributeInstance dmg = this.getAttributeInstance(EntityAttributes.GENERIC_ATTACK_DAMAGE);
+        double wantDmg = 3.0 + BarsikSkills.huntDamageBonus(getSkill(BarsikSkills.HUNT));
+        if (dmg != null && Math.abs(dmg.getBaseValue() - wantDmg) > 0.001) dmg.setBaseValue(wantDmg);
     }
 
     // ---------- речь ----------
@@ -346,7 +407,7 @@ public class BarsikEntity extends CatEntity {
     /**
      * Вызывается на сервере, когда игрок выбрал пункт меню.
      * 1 охота, 2 за мной, 3 гуляй, 10 рубка дерева, 11 урожай,
-     * 30 улучшить инструменты, 31 улучшить урожай, 99 инвентарь.
+     * 30 улучшить инструменты, 31-37 улучшить навык (BarsikSkills), 99 инвентарь.
      */
     public void handleAction(ServerPlayerEntity player, int action) {
         boolean startsWork = action == 1 || action == 3 || action == 10 || action == 11;
@@ -373,9 +434,12 @@ public class BarsikEntity extends CatEntity {
                 say("Иду собирать урожай!");
             }
             case 30 -> upgradeTool();
-            case 31 -> upgradeHarvest();
             case 99 -> openInventory(player);
-            default -> say("Это я пока не умею, но скоро научусь!");
+            default -> {
+                BarsikSkills skill = BarsikSkills.byAction(action);
+                if (skill != null) upgradeSkill(skill);
+                else say("Это я пока не умею, но скоро научусь!");
+            }
         }
     }
 
@@ -389,8 +453,14 @@ public class BarsikEntity extends CatEntity {
     }
 
     private void openInventory(ServerPlayerEntity player) {
+        int rows = getBagRows();
         player.openHandledScreen(new SimpleNamedScreenHandlerFactory(
-                (syncId, playerInv, p) -> GenericContainerScreenHandler.createGeneric9x3(syncId, playerInv, inventory),
+                (syncId, playerInv, p) -> switch (rows) {
+                    case 4 -> GenericContainerScreenHandler.createGeneric9x4(syncId, playerInv, inventory);
+                    case 5 -> GenericContainerScreenHandler.createGeneric9x5(syncId, playerInv, inventory);
+                    case 6 -> GenericContainerScreenHandler.createGeneric9x6(syncId, playerInv, inventory);
+                    default -> GenericContainerScreenHandler.createGeneric9x3(syncId, playerInv, inventory);
+                },
                 Text.literal("Инвентарь Барсика")));
     }
 
@@ -529,7 +599,10 @@ public class BarsikEntity extends CatEntity {
         }
 
         if (t % 10 == 0) updateHeldTool();
-        if (t % 100 == 3) applyScale();
+        if (t % 100 == 3) {
+            applyScale();
+            applySkillEffects(false);
+        }
         if (t % 20 == 5) fearCheck(mode);
 
         // время рядом с хозяином тоже запоминается
@@ -538,7 +611,10 @@ public class BarsikEntity extends CatEntity {
             if (owner != null && this.squaredDistanceTo(owner) < 12.0 * 12.0) addXp(2);
         }
 
-        if (t % HUNGER_INTERVAL == 0) setFood(getFood() - (working ? HUNGER_WORK : HUNGER_IDLE));
+        if (t % HUNGER_INTERVAL == 0) {
+            float factor = (float) BarsikSkills.hungerFactor(getSkill(BarsikSkills.SATIETY));
+            setFood(getFood() - (working ? HUNGER_WORK : HUNGER_IDLE) * factor);
+        }
         if (t % 40 == 0) tryAutoEat();
 
         boolean hungry = getFood() <= 8.0f && !hasFoodInInventory();
@@ -592,7 +668,7 @@ public class BarsikEntity extends CatEntity {
         nbt.putInt("BarsikLevel", getLevel());
         nbt.putInt("BarsikXp", getXp());
         nbt.putInt("BarsikPoints", getPoints());
-        nbt.putInt("BarsikHarvest", getHarvestLevel());
+        nbt.putInt("BarsikSkills", this.dataTracker.get(SKILLS));
         nbt.put("BarsikInv", inventory.toNbtList(this.getRegistryManager()));
     }
 
@@ -605,11 +681,17 @@ public class BarsikEntity extends CatEntity {
         if (nbt.contains("BarsikLevel")) this.dataTracker.set(LEVEL, Math.max(1, Math.min(MAX_LEVEL, nbt.getInt("BarsikLevel"))));
         if (nbt.contains("BarsikXp")) this.dataTracker.set(XP, Math.max(0, nbt.getInt("BarsikXp")));
         if (nbt.contains("BarsikPoints")) this.dataTracker.set(POINTS, Math.max(0, nbt.getInt("BarsikPoints")));
-        if (nbt.contains("BarsikHarvest")) this.dataTracker.set(HARVEST_LEVEL, Math.max(1, Math.min(BarsikTools.HARVEST_MAX, nbt.getInt("BarsikHarvest"))));
+        if (nbt.contains("BarsikSkills")) {
+            this.dataTracker.set(SKILLS, Math.max(0, nbt.getInt("BarsikSkills")));
+        } else if (nbt.contains("BarsikHarvest")) {
+            // Барсик из прошлой версии: переносим старый уровень «Урожая»
+            setSkill(BarsikSkills.HARVEST, Math.max(1, Math.min(BarsikSkills.HARVEST.maxLevel(), nbt.getInt("BarsikHarvest"))));
+        }
         if (nbt.contains("BarsikInv", NbtElement.LIST_TYPE)) {
             inventory.readNbtList(nbt.getList("BarsikInv", NbtElement.COMPOUND_TYPE), this.getRegistryManager());
         }
         applyScale();
+        applySkillEffects(false);
     }
 
     @Override

@@ -63,7 +63,8 @@ public class HuntFoodGoal extends Goal {
     }
 
     private AnimalEntity findTarget() {
-        Box box = barsik.getBoundingBox().expand(24.0, 8.0, 24.0);
+        double radius = barsik.getHuntRadius();
+        Box box = barsik.getBoundingBox().expand(radius, 8.0, radius);
         List<AnimalEntity> list = barsik.getWorld().getEntitiesByClass(AnimalEntity.class, box,
                 a -> a.isAlive() && (a instanceof CowEntity || a instanceof PigEntity
                         || a instanceof SheepEntity || a instanceof ChickenEntity || a instanceof RabbitEntity));
@@ -85,7 +86,7 @@ public class HuntFoodGoal extends Goal {
         if (target == null || !target.isAlive()) {
             if (target != null) {
                 killed++;
-                barsik.addXp(5);
+                barsik.addXp(3);
                 collectLoot();
                 target = null;
             }
